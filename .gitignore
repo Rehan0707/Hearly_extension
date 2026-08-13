@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+ENV/
+env/
+
+# Build & Cache outputs
+dist/
+build/
+out/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+*.egg-info/
+.eggs/
+
+# Environment variables
+.env
+.env.local
+.env.production
+.env.development
+*.env
+
+# OS / Editor files
+.DS_Store
+.vscode/
+.idea/
+
+# Archives & Temp
+*.zip
+*.tar.gz
+*.tmp
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

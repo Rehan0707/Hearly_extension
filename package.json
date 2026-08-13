@@ -1,0 +1,30 @@
+{
+  "name": "hearly",
+  "private": true,
+  "workspaces": [
+    "hearly-extension",
+    "hearly-web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace hearly-extension",
+    "dev:ext": "npm run dev --workspace hearly-extension",
+    "dev:web": "npm run dev --workspace hearly-web",
+    "build": "npm run build --workspace hearly-extension && npm run build --workspace hearly-web",
+    "build:ext": "npm run build --workspace hearly-extension",
+    "build:web": "npm run build --workspace hearly-web",
+    "predeploy": "npm run build:web",
+    "deploy": "gh-pages -d hearly-web/dist",
+    "typecheck": "npm run typecheck --workspace hearly-extension",
+    "clean": "rm -rf hearly-extension/dist hearly-web/dist hearly-extension/tsconfig.tsbuildinfo",
+    "model:train": "PYTHONPATH=hearly-model/src python3 -m hearly_model.train",
+    "model:evaluate": "PYTHONPATH=hearly-model/src python3 -m hearly_model.evaluate",
+    "model:export": "PYTHONPATH=hearly-model/src python3 -m hearly_model.export_onnx",
+    "model:server": "PYTHONPATH=hearly-model/src ./hearly-model/.venv/bin/python -m hearly_model.app"
+  },
+  "dependencies": {
+    "lenis": "^1.3.25"
+  },
+  "devDependencies": {
+    "gh-pages": "^6.3.0"
+  }
+}
