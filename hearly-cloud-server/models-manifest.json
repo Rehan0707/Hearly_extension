@@ -6,7 +6,7 @@
       "model_id": "speechbrain/spkrec-ecapa-voxceleb",
       "version": "1.0.0",
       "format": "onnx",
-      "url": "https://github.com/Rehan0707/Hearly_extension/releases/download/models-v1/hearly-speaker-ecapa.onnx",
+      "url": "https://huggingface.co/Guruu007/hearly-speaker-ecapa/resolve/main/hearly-speaker-ecapa.onnx",
       "fallback_url": "models/hearly-speaker-ecapa.onnx",
       "checksum": "sha256:e7a81e956484bb75b62a1bac0fe13249ae3f48e3af100466204b7ef01fa84708",
       "byte_size": 83439414,

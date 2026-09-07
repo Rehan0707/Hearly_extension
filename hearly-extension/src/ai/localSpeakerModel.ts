@@ -26,7 +26,7 @@ const DEFAULT_THRESHOLD = SPEAKER_SIMILARITY_THRESHOLD;
 const MODEL_CACHE_NAME = 'hearly-models-v1';
 const MANIFEST_URL = 'http://localhost:8787/api/models/manifest';
 const DEFAULT_REMOTE_MODEL_URL =
-  'https://github.com/Rehan0707/Hearly_extension/releases/download/models-v1/hearly-speaker-ecapa.onnx';
+  'https://huggingface.co/Guruu007/hearly-speaker-ecapa/resolve/main/hearly-speaker-ecapa.onnx';
 const FALLBACK_MODEL_URL = 'models/hearly-speaker-ecapa.onnx';
 
 const TARGET_SAMPLE_RATE = 16_000;
