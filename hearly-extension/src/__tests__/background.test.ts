@@ -4,6 +4,7 @@ import { vi, describe, it, expect, beforeEach, beforeAll } from 'vitest';
 vi.mock('@/ai/localSpeakerModel', () => ({
   compareSpeakerEmbeddings: vi.fn(),
   embedPcmWindowWithOnnx: vi.fn(),
+  preloadSpeakerModel: vi.fn(() => Promise.resolve(null)),
 }));
 
 vi.mock('@/ai/localSttModel', () => ({

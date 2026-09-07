@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+﻿import { describe, it, expect, beforeEach } from 'vitest';
 
 // Pre-create the mock structures before importing cryptoStorage
 const mockStorage: Record<string, any> = {};
@@ -117,12 +117,13 @@ describe('EncryptedLocalStorage', () => {
     expect(decrypted).toEqual(originalData);
   });
 
-  it('should fall back to parsing plaintext JSON for backward compatibility', async () => {
+  it('should fail loudly and throw an error when attempting to decrypt plaintext data', async () => {
     const plainData = { oldFormat: true, note: 'non-encrypted' };
     mockStorage['legacy_data'] = JSON.stringify(plainData);
 
-    const result = await EncryptedLocalStorage.decryptAndGet<typeof plainData>('legacy_data');
-    expect(result).toEqual(plainData);
+    await expect(
+      EncryptedLocalStorage.decryptAndGet<typeof plainData>('legacy_data')
+    ).rejects.toThrow('Plaintext fallback has been removed for security');
   });
 
   it('should support in-memory key fallback if IndexedDB is not available', async () => {

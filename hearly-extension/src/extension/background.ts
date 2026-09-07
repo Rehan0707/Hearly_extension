@@ -1,6 +1,6 @@
 import { HearlyMessage, MeetingStatus, Platform } from './messages';
 import { SPEAKER_SIMILARITY_THRESHOLD, POPUP_HEIGHT_PX, POPUP_WIDTH_PX } from '@/config/constants';
-import { compareSpeakerEmbeddings, embedPcmWindowWithOnnx } from '@/ai/localSpeakerModel';
+import { compareSpeakerEmbeddings, embedPcmWindowWithOnnx, preloadSpeakerModel } from '@/ai/localSpeakerModel';
 import { transcribePcmWithOnnx } from '@/ai/localSttModel';
 import type { TranscriptEntry } from '@/utils/types';
 import { TranscriptMerger } from '@/audio/transcriptMerger';
@@ -124,7 +124,11 @@ class BackgroundWatchdog {
 
 function handleInstalled() {
   logger.log('Hearly background ready');
+  void preloadSpeakerModel();
 }
+
+// Preload ECAPA-TDNN ONNX model on background worker startup
+void preloadSpeakerModel();
 
 function openPersistentPopup() {
   if (persistentPopupWindowId) return;

@@ -158,7 +158,7 @@ export class EncryptedLocalStorage {
       );
 
       const payload = `${bufferToBase64(iv.buffer)}:${bufferToBase64(encrypted)}`;
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         chrome.storage.local.set({ [key]: payload }, resolve);
       });
     } catch (err) {
@@ -168,22 +168,25 @@ export class EncryptedLocalStorage {
   }
 
   public static async decryptAndGet<T>(key: string): Promise<T | null> {
-    return new Promise((resolve) => {
+    return new Promise<T | null>((resolve, reject) => {
       chrome.storage.local.get(key, async (result) => {
         const payload = result[key];
-        if (!payload || typeof payload !== 'string') {
+        if (payload === undefined || payload === null) {
+          resolve(null);
+          return;
+        }
+        if (typeof payload !== 'string') {
           resolve(null);
           return;
         }
 
         const isJson = payload.trim().startsWith('{') || payload.trim().startsWith('[');
         if (isJson || !payload.includes(':')) {
-          // Plaintext fallback (for backward compatibility / unencrypted saves)
-          try {
-            resolve(JSON.parse(payload) as T);
-          } catch {
-            resolve(null);
-          }
+          const err = new Error(
+            `[Hearly Crypto] Decryption failed: payload for key "${key}" is plaintext JSON, not encrypted. Plaintext fallback has been removed for security.`
+          );
+          logger.error(err.message);
+          reject(err);
           return;
         }
 
@@ -191,7 +194,9 @@ export class EncryptedLocalStorage {
           const cryptoKey = await getOrCreateKey();
           const [ivB64, ciphertextB64] = payload.split(':');
           if (!ivB64 || !ciphertextB64) {
-            resolve(null);
+            const err = new Error(`[Hearly Crypto] Decryption failed: malformed encrypted payload for key "${key}".`);
+            logger.error(err.message);
+            reject(err);
             return;
           }
 
@@ -208,7 +213,7 @@ export class EncryptedLocalStorage {
           resolve(JSON.parse(textDecoder.decode(decrypted)) as T);
         } catch (e) {
           logger.error('[Hearly Crypto] Decryption failed for key:', key, e);
-          resolve(null);
+          reject(e instanceof Error ? e : new Error(String(e)));
         }
       });
     });

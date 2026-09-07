@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ProfileManager, SpeakerProfile } from '../ai/profileManager';
 import { DiarizationEngine } from '../ai/diarization';
+import { toLogMel } from '../ai/localSpeakerModel';
 
 describe('ECAPA-TDNN ProfileManager & Diarization', () => {
   it('correctly computes cosine similarity between identical vectors', () => {
@@ -49,5 +50,17 @@ describe('ECAPA-TDNN ProfileManager & Diarization', () => {
     const unknownTag = diarizer.identifySpeaker([0.0, 0.95, 0.05]);
     expect(unknownTag.isEnrolledUser).toBe(false);
     expect(unknownTag.label).toContain('Speaker A');
+  });
+
+  it('extracts SpeechBrain-aligned 80-channel log-mel features with correct dimensions', () => {
+    const samples = new Float32Array(16000);
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] = Math.sin((2 * Math.PI * 440 * i) / 16000);
+    }
+    const features = toLogMel(samples);
+    const frameCount = features.length / 80;
+    expect(frameCount).toBe(101);
+    expect(features.length).toBe(101 * 80);
+    expect(features.every((v) => !Number.isNaN(v) && Number.isFinite(v))).toBe(true);
   });
 });

@@ -119,7 +119,7 @@ async function fetchModelBufferWithCache(): Promise<ArrayBuffer | null> {
   return null;
 }
 
-async function loadSpeakerSession(): Promise<OrtSession | null> {
+export async function preloadSpeakerModel(): Promise<OrtSession | null> {
   if (!sessionPromise) {
     sessionPromise = (async () => {
       try {
@@ -142,6 +142,10 @@ async function loadSpeakerSession(): Promise<OrtSession | null> {
     })();
   }
   return sessionPromise;
+}
+
+async function loadSpeakerSession(): Promise<OrtSession | null> {
+  return preloadSpeakerModel();
 }
 
 function l2Normalize(vector: Float32Array): Float32Array {
@@ -229,25 +233,25 @@ function createMelFilterBank(): Float32Array[] {
   const melPoints = Array.from({ length: N_MELS + 2 }, (_, index) =>
     minMel + (index / (N_MELS + 1)) * (maxMel - minMel),
   );
-  const bins = melPoints.map((mel) =>
-    Math.floor(((N_FFT + 1) * melToHz(mel)) / TARGET_SAMPLE_RATE),
+  const hzPoints = melPoints.map((m) => melToHz(m));
+  const bands = Array.from({ length: N_MELS + 1 }, (_, i) => (hzPoints[i + 1] ?? 0) - (hzPoints[i] ?? 0));
+  const fCentral = hzPoints.slice(1, -1);
+  const allFreqs = Float32Array.from(
+    { length: binCount },
+    (_, bin) => (bin * (TARGET_SAMPLE_RATE / 2)) / (binCount - 1),
   );
 
-  for (let melIndex = 1; melIndex <= N_MELS; melIndex += 1) {
-    const left = bins[melIndex - 1] ?? 0;
-    const center = bins[melIndex] ?? left + 1;
-    const right = bins[melIndex + 1] ?? center + 1;
-    const filter = filters[melIndex - 1];
+  for (let m = 0; m < N_MELS; m += 1) {
+    const center = fCentral[m] ?? 0;
+    const band = bands[m] ?? 1;
+    const filter = filters[m]!;
 
-    for (let bin = left; bin < center; bin += 1) {
-      if (bin >= 0 && bin < binCount) {
-        filter[bin] = (bin - left) / Math.max(1, center - left);
-      }
-    }
-    for (let bin = center; bin < right; bin += 1) {
-      if (bin >= 0 && bin < binCount) {
-        filter[bin] = (right - bin) / Math.max(1, right - center);
-      }
+    for (let bin = 0; bin < binCount; bin += 1) {
+      const freq = allFreqs[bin] ?? 0;
+      const slope = (freq - center) / band;
+      const left = slope + 1.0;
+      const right = -slope + 1.0;
+      filter[bin] = Math.max(0, Math.min(left, right));
     }
   }
 
@@ -255,9 +259,10 @@ function createMelFilterBank(): Float32Array[] {
 }
 
 const MEL_FILTERS = createMelFilterBank();
-const HANN_WINDOW = Float32Array.from(
+// Periodic Hamming window matching SpeechBrain torch.hamming_window(400)
+const HAMMING_WINDOW = Float32Array.from(
   { length: N_FFT },
-  (_, index) => 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / (N_FFT - 1)),
+  (_, index) => 0.54 - 0.46 * Math.cos((2 * Math.PI * index) / N_FFT),
 );
 
 function powerSpectrum(frame: Float32Array): Float32Array {
@@ -269,7 +274,7 @@ function powerSpectrum(frame: Float32Array): Float32Array {
     let imag = 0;
     for (let n = 0; n < N_FFT; n += 1) {
       const angle = (2 * Math.PI * bin * n) / N_FFT;
-      const sample = (frame[n] ?? 0) * (HANN_WINDOW[n] ?? 0);
+      const sample = (frame[n] ?? 0) * (HAMMING_WINDOW[n] ?? 0);
       real += sample * Math.cos(angle);
       imag -= sample * Math.sin(angle);
     }
@@ -282,12 +287,14 @@ function powerSpectrum(frame: Float32Array): Float32Array {
 /**
  * Extract 80-channel log-mel filterbank aligned with SpeechBrain ECAPA-TDNN input spec: [time, 80].
  */
-function toLogMel(samples: Float32Array): Float32Array {
+export function toLogMel(samples: Float32Array): Float32Array {
+  const padLen = Math.floor(N_FFT / 2);
   const padded = new Float32Array(samples.length + N_FFT);
-  padded.set(samples, Math.floor(N_FFT / 2));
+  padded.set(samples, padLen);
   const frameCount = Math.max(1, Math.floor((padded.length - N_FFT) / HOP_LENGTH) + 1);
   const output = new Float32Array(frameCount * N_MELS);
 
+  let maxDb = -Infinity;
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
     const start = frameIndex * HOP_LENGTH;
     const spectrum = powerSpectrum(padded.slice(start, start + N_FFT));
@@ -298,7 +305,20 @@ function toLogMel(samples: Float32Array): Float32Array {
       for (let bin = 0; bin < spectrum.length; bin += 1) {
         energy += (spectrum[bin] ?? 0) * (filter?.[bin] ?? 0);
       }
-      output[frameIndex * N_MELS + melIndex] = Math.log(Math.max(1e-6, energy));
+      // SpeechBrain Fbank amplitude_to_DB: 10 * log10(max(1e-10, energy))
+      const db = 10 * Math.log10(Math.max(1e-10, energy));
+      output[frameIndex * N_MELS + melIndex] = db;
+      if (db > maxDb) {
+        maxDb = db;
+      }
+    }
+  }
+
+  // SpeechBrain top_db clipping: max(x_db, max_db - 80.0)
+  const minDb = maxDb - 80.0;
+  for (let i = 0; i < output.length; i += 1) {
+    if ((output[i] ?? 0) < minDb) {
+      output[i] = minDb;
     }
   }
 
