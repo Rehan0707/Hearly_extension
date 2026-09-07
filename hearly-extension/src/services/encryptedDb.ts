@@ -66,26 +66,35 @@ export class EncryptedMeetingDb {
       req.onerror = () => resolve(null);
     });
 
-    if (existing && existing.rawKey) {
-      this.cryptoKey = await crypto.subtle.importKey(
-        'jwk',
-        existing.rawKey,
-        { name: 'AES-GCM', length: 256 },
-        true,
-        ['encrypt', 'decrypt']
-      );
-      return this.cryptoKey;
+    if (existing) {
+      if (existing.key instanceof CryptoKey) {
+        this.cryptoKey = existing.key;
+        return existing.key;
+      }
+      if (existing.rawKey) {
+        // Legacy migration
+        const migratedKey = await crypto.subtle.importKey(
+          'jwk',
+          existing.rawKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+        const tx = db.transaction(STORE_KEYS, 'readwrite');
+        tx.objectStore(STORE_KEYS).put({ id: 'primary_key', key: migratedKey });
+        this.cryptoKey = migratedKey;
+        return migratedKey;
+      }
     }
 
     const key = await crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
-      true,
+      false, // non-extractable
       ['encrypt', 'decrypt']
     );
-    const jwk = await crypto.subtle.exportKey('jwk', key);
 
     const tx = db.transaction(STORE_KEYS, 'readwrite');
-    tx.objectStore(STORE_KEYS).put({ id: 'primary_key', rawKey: jwk });
+    tx.objectStore(STORE_KEYS).put({ id: 'primary_key', key });
 
     this.cryptoKey = key;
     return key;

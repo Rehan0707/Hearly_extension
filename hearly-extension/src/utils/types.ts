@@ -13,13 +13,13 @@ export interface TranscriptEntry {
   id: string;
   speaker: 'you' | 'others' | 'background';
   text: string;
-  language: 'en' | 'hi' | 'mr';
+  language: 'en';
   category?: string;
   timestamp: number;
   sessionId: string;
 }
 
-export type AppLanguage = 'en' | 'hi' | 'mr';
+export type AppLanguage = 'en';
 
 export type EnrollmentPhase = 'intro' | 'record' | 'done';
 

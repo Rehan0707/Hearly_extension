@@ -6,6 +6,7 @@ import {
 } from '@/audio/voiceFingerprint';
 import { cosineSimilarity } from './speakerIdentity';
 import { logger } from '@/utils/logger';
+import { SPEAKER_SIMILARITY_THRESHOLD } from '@/config/constants';
 
 export type SpeakerModelStatus = 'fallback' | 'onnx-ready';
 
@@ -21,17 +22,20 @@ export interface SpeakerComparisonResult {
   modelStatus: SpeakerModelStatus;
 }
 
-import { SPEAKER_SIMILARITY_THRESHOLD } from '@/config/constants';
-
 const DEFAULT_THRESHOLD = SPEAKER_SIMILARITY_THRESHOLD;
-const MODEL_PATH = 'models/hearly-speaker-v1.onnx';
+const MODEL_CACHE_NAME = 'hearly-models-v1';
+const MANIFEST_URL = 'http://localhost:8787/api/models/manifest';
+const DEFAULT_REMOTE_MODEL_URL =
+  'https://github.com/Rehan0707/Hearly_extension/releases/download/models-v1/hearly-speaker-ecapa.onnx';
+const FALLBACK_MODEL_URL = 'models/hearly-speaker-ecapa.onnx';
+
 const TARGET_SAMPLE_RATE = 16_000;
 const MODEL_SECONDS = 3;
 const N_FFT = 400;
 const HOP_LENGTH = 160;
-const N_MELS = 64;
-const F_MIN = 40;
-const F_MAX = 7600;
+const N_MELS = 80;
+const F_MIN = 0;
+const F_MAX = 8000;
 
 type OrtModule = typeof import('onnxruntime-web');
 type OrtSession = import('onnxruntime-web').InferenceSession;
@@ -56,21 +60,83 @@ async function loadOrt(): Promise<OrtModule> {
   return ortPromise;
 }
 
+/**
+ * Fetch and persistently cache the SpeechBrain ECAPA-TDNN ONNX model using browser Cache API and manifest delivery.
+ */
+async function fetchModelBufferWithCache(): Promise<ArrayBuffer | null> {
+  try {
+    let remoteUrl = DEFAULT_REMOTE_MODEL_URL;
+
+    // 1. Fetch remote URL from model manifest if backend server is online
+    try {
+      const manifestRes = await fetch(MANIFEST_URL).catch(() => null);
+      if (manifestRes && manifestRes.ok) {
+        const manifest = await manifestRes.json();
+        if (manifest?.models?.speaker?.url) {
+          remoteUrl = manifest.models.speaker.url;
+        }
+      }
+    } catch {
+      // Use DEFAULT_REMOTE_MODEL_URL
+    }
+
+    if (typeof caches !== 'undefined') {
+      const cache = await caches.open(MODEL_CACHE_NAME);
+      const cachedResponse = await cache.match(remoteUrl);
+      if (cachedResponse && cachedResponse.ok) {
+        const buf = await cachedResponse.arrayBuffer();
+        if (buf.byteLength > 100_000) {
+          logger.info(`[Hearly] ECAPA model loaded from cache (size: ${buf.byteLength} bytes)`);
+          return buf;
+        }
+      }
+
+      // Try local extension asset if bundled
+      const localResponse = await fetch(extensionUrl(FALLBACK_MODEL_URL)).catch(() => null);
+      if (localResponse && localResponse.ok) {
+        const buf = await localResponse.arrayBuffer();
+        if (buf.byteLength > 100_000) {
+          await cache.put(remoteUrl, new Response(buf.slice(0)));
+          logger.info(`[Hearly] ECAPA model loaded from local bundle (size: ${buf.byteLength} bytes)`);
+          return buf;
+        }
+      }
+
+      // Fetch from remote model host and cache
+      const remoteResponse = await fetch(remoteUrl).catch(() => null);
+      if (remoteResponse && remoteResponse.ok) {
+        const buf = await remoteResponse.arrayBuffer();
+        if (buf.byteLength > 100_000) {
+          await cache.put(remoteUrl, new Response(buf.slice(0)));
+          logger.info(`[Hearly] ECAPA model loaded from remote (size: ${buf.byteLength} bytes)`);
+          return buf;
+        }
+      }
+    }
+  } catch (err) {
+    logger.warn('[Hearly] Cache API unavailable or fetch failed:', err);
+  }
+  return null;
+}
+
 async function loadSpeakerSession(): Promise<OrtSession | null> {
   if (!sessionPromise) {
     sessionPromise = (async () => {
       try {
-        const modelUrl = extensionUrl(MODEL_PATH);
-        const response = await fetch(modelUrl, { method: 'GET' });
-        if (!response.ok) return null;
-
         const ort = await loadOrt();
-        return await ort.InferenceSession.create(modelUrl, {
-          executionProviders: ['wasm'],
-          graphOptimizationLevel: 'all',
-        });
+        const modelBuffer = await fetchModelBufferWithCache();
+        if (modelBuffer) {
+          const session = await ort.InferenceSession.create(modelBuffer, {
+            executionProviders: ['wasm'],
+            graphOptimizationLevel: 'all',
+          });
+          logger.info('[Hearly] ECAPA-TDNN ONNX session initialized successfully.');
+          return session;
+        }
+        logger.info('[Hearly] Model buffer not found; using deterministic 192D fingerprint fallback.');
+        return null;
       } catch (error) {
-        logger.info('Local ONNX speaker model unavailable; using fallback.', error);
+        logger.info('[Hearly] SpeechBrain ECAPA-TDNN ONNX session unavailable; using deterministic 192D fingerprint fallback.', error);
         return null;
       }
     })();
@@ -117,7 +183,7 @@ function resampleLinear(
 ): Float32Array {
   if (sourceSampleRate === targetSampleRate) return samples;
 
-  const targetLength = Math.max(1, Math.round(samples.length * targetSampleRate / sourceSampleRate));
+  const targetLength = Math.max(1, Math.round((samples.length * targetSampleRate) / sourceSampleRate));
   const output = new Float32Array(targetLength);
   const ratio = sourceSampleRate / targetSampleRate;
 
@@ -160,12 +226,12 @@ function createMelFilterBank(): Float32Array[] {
   const filters = Array.from({ length: N_MELS }, () => new Float32Array(binCount));
   const minMel = hzToMel(F_MIN);
   const maxMel = hzToMel(F_MAX);
-  const melPoints = Array.from({ length: N_MELS + 2 }, (_, index) => (
-    minMel + (index / (N_MELS + 1)) * (maxMel - minMel)
-  ));
-  const bins = melPoints.map((mel) => (
-    Math.floor((N_FFT + 1) * melToHz(mel) / TARGET_SAMPLE_RATE)
-  ));
+  const melPoints = Array.from({ length: N_MELS + 2 }, (_, index) =>
+    minMel + (index / (N_MELS + 1)) * (maxMel - minMel),
+  );
+  const bins = melPoints.map((mel) =>
+    Math.floor(((N_FFT + 1) * melToHz(mel)) / TARGET_SAMPLE_RATE),
+  );
 
   for (let melIndex = 1; melIndex <= N_MELS; melIndex += 1) {
     const left = bins[melIndex - 1] ?? 0;
@@ -213,11 +279,14 @@ function powerSpectrum(frame: Float32Array): Float32Array {
   return spectrum;
 }
 
+/**
+ * Extract 80-channel log-mel filterbank aligned with SpeechBrain ECAPA-TDNN input spec: [time, 80].
+ */
 function toLogMel(samples: Float32Array): Float32Array {
   const padded = new Float32Array(samples.length + N_FFT);
   padded.set(samples, Math.floor(N_FFT / 2));
   const frameCount = Math.max(1, Math.floor((padded.length - N_FFT) / HOP_LENGTH) + 1);
-  const output = new Float32Array(N_MELS * frameCount);
+  const output = new Float32Array(frameCount * N_MELS);
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
     const start = frameIndex * HOP_LENGTH;
@@ -229,27 +298,7 @@ function toLogMel(samples: Float32Array): Float32Array {
       for (let bin = 0; bin < spectrum.length; bin += 1) {
         energy += (spectrum[bin] ?? 0) * (filter?.[bin] ?? 0);
       }
-      output[melIndex * frameCount + frameIndex] = Math.log(Math.max(1e-6, energy));
-    }
-  }
-
-  for (let melIndex = 0; melIndex < N_MELS; melIndex += 1) {
-    const offset = melIndex * frameCount;
-    let mean = 0;
-    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-      mean += output[offset + frameIndex] ?? 0;
-    }
-    mean /= frameCount;
-
-    let variance = 0;
-    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-      const delta = (output[offset + frameIndex] ?? 0) - mean;
-      variance += delta * delta;
-    }
-    const std = Math.sqrt(variance / frameCount) || 1e-5;
-
-    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-      output[offset + frameIndex] = ((output[offset + frameIndex] ?? 0) - mean) / std;
+      output[frameIndex * N_MELS + melIndex] = Math.log(Math.max(1e-6, energy));
     }
   }
 
@@ -269,8 +318,8 @@ async function embedWithOnnx(blob: Blob): Promise<Float32Array | null> {
   );
   const logMel = toLogMel(modelSamples);
   const frameCount = logMel.length / N_MELS;
-  const input = new ort.Tensor('float32', logMel, [1, N_MELS, frameCount]);
-  const inputName = session.inputNames[0] ?? 'log_mel';
+  const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
+  const inputName = session.inputNames[0] ?? 'features';
   const outputName = session.outputNames[0] ?? 'embedding';
   const output = await session.run({ [inputName]: input });
   const tensor = output[outputName] ?? Object.values(output)[0];
@@ -280,11 +329,8 @@ async function embedWithOnnx(blob: Blob): Promise<Float32Array | null> {
 }
 
 /**
- * Local speaker-model adapter.
- *
- * If `public/models/hearly-speaker-v1.onnx` exists, enrollment uses the local
- * ONNX speaker encoder. Until that trained model is shipped, Hearly falls back
- * to the deterministic local fingerprint so the extension remains usable.
+ * Embed enrollment audio phrases using the SpeechBrain ECAPA-TDNN ONNX model,
+ * falling back gracefully to the deterministic 192D voice fingerprint if unavailable.
  */
 export async function embedEnrollmentAudio(
   phraseAudio: readonly Blob[],
@@ -339,8 +385,8 @@ export async function embedPcmWindowWithOnnx(
   );
   const logMel = toLogMel(modelSamples);
   const frameCount = logMel.length / N_MELS;
-  const input = new ort.Tensor('float32', logMel, [1, N_MELS, frameCount]);
-  const inputName = session.inputNames[0] ?? 'log_mel';
+  const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
+  const inputName = session.inputNames[0] ?? 'features';
   const outputName = session.outputNames[0] ?? 'embedding';
   const output = await session.run({ [inputName]: input });
   const tensor = output[outputName] ?? Object.values(output)[0];

@@ -4,8 +4,9 @@ import { compareSpeakerEmbeddings, embedPcmWindowWithOnnx } from '@/ai/localSpea
 import { transcribePcmWithOnnx } from '@/ai/localSttModel';
 import type { TranscriptEntry } from '@/utils/types';
 import { TranscriptMerger } from '@/audio/transcriptMerger';
-import { loadTranscriptEntries, saveTranscriptEntries, loadRuntimeProfile, saveRuntimeProfile } from '@/services/storageService';
-import { isCloudConfigured, transcribeAudioInCloud, transcribeWithGroq } from '@/services/cloudService';
+import { extractVoiceFingerprintFromSamples } from '@/audio/voiceFingerprint';
+import { loadTranscriptEntries, saveTranscriptEntries, loadRuntimeProfile } from '@/services/storageService';
+import { isCloudConfigured, transcribeAudioInCloud } from '@/services/cloudService';
 import { logger } from '@/utils/logger';
 
 function encodeWav(samples: Float32Array, sampleRate: number): Blob {
@@ -172,29 +173,6 @@ function handleMessage(
       });
       return true;
     }
-    if (message.type === 'HEARLY_WEB_CONFIRM_VOICE' && message.profile) {
-      void (async () => {
-        await saveRuntimeProfile(message.profile as any);
-        sendResponse({ success: true });
-      })();
-      return true;
-    }
-    if (message.type === 'HEARLY_WEB_CONFIRM_PAYMENT' && message.subscription) {
-      chrome.storage.local.set({
-        hearly_subscription: message.subscription
-      }, () => {
-        sendResponse({ success: true, subscription: message.subscription });
-      });
-      return true;
-    }
-    if (message.type === 'HEARLY_WEB_GET_SUBSCRIPTION') {
-      chrome.storage.local.get(['hearly_subscription'], (result) => {
-        sendResponse({
-          subscription: (result.hearly_subscription as { isPro: boolean; planName: string; paymentId?: string; paidAt?: number }) || { isPro: false, planName: 'Basic' }
-        });
-      });
-      return true;
-    }
   }
 
   if (message.type === 'MEETING_DETECTED') {
@@ -299,42 +277,24 @@ function handleMessage(
     void (async () => {
       let transcriptionText = '';
 
-      // Check for user-provided Groq API Key in local storage
-      const storageData = await new Promise<{ hearly_app_settings?: { groqApiKey?: string } }>((res) => {
-        chrome.storage.local.get(['hearly_app_settings'], (result) => res(result as any));
-      });
-      const groqKey = storageData?.hearly_app_settings?.groqApiKey || (import.meta.env.VITE_GROQ_API_KEY as string | undefined);
-
-      if (groqKey) {
+      // 1. Transcribe with local Whisper-tiny ONNX pipeline (100% on-device)
+      const localResult = await transcribePcmWithOnnx(new Float32Array(samples), sampleRate, language);
+      if (!localResult.unavailable && localResult.text) {
+        transcriptionText = localResult.text;
+      } else if (isCloudConfigured()) {
+        // Optional cloud fallback if backend server is configured
         try {
           const wavBlob = encodeWav(new Float32Array(samples), sampleRate);
-          const groqText = await transcribeWithGroq(wavBlob, groqKey, language);
-          if (groqText) transcriptionText = groqText;
-        } catch (err) {
-          logger.warn('[Hearly] Groq transcription error:', err);
-        }
-      }
-
-      if (!transcriptionText) {
-        // 1. Try local STT
-        const localResult = await transcribePcmWithOnnx(new Float32Array(samples), sampleRate);
-        if (!localResult.unavailable && localResult.text) {
-          transcriptionText = localResult.text;
-        } else if (isCloudConfigured()) {
-          // 2. Fall back to cloud server STT
-          try {
-            const wavBlob = encodeWav(new Float32Array(samples), sampleRate);
-            const cloudResult = await transcribeAudioInCloud({ audio: wavBlob, language });
-            if (cloudResult && cloudResult.text) {
-              transcriptionText = cloudResult.text;
-            }
-          } catch (error) {
-            logger.error('[Hearly] Cloud transcription failed:', error);
+          const cloudResult = await transcribeAudioInCloud({ audio: wavBlob, language });
+          if (cloudResult && cloudResult.text) {
+            transcriptionText = cloudResult.text;
           }
-        } else {
-          // 3. Fallback markers
-          transcriptionText = speaker === 'you' ? 'Speaking...' : speaker === 'background' ? 'Background voice muted from call...' : 'Meeting speech detected...';
+        } catch (error) {
+          logger.error('[Hearly] Cloud transcription failed:', error);
         }
+      } else {
+        // Fallback marker
+        transcriptionText = speaker === 'you' ? 'Speaking...' : speaker === 'background' ? 'Background voice muted from call...' : 'Meeting speech detected...';
       }
 
       const trimmed = transcriptionText.trim();
@@ -388,7 +348,7 @@ function handleMessage(
 
         if (profile.embeddingModel === 'fallback') {
           try {
-            const candidateEmbedding = extractFeatures(
+            const candidateEmbedding = extractVoiceFingerprintFromSamples(
               new Float32Array(samples),
               message.sampleRate ?? 48000,
             );
@@ -459,98 +419,6 @@ function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   }
   const d = Math.sqrt(na) * Math.sqrt(nb);
   return d === 0 ? 0 : dot / d;
-}
-
-function estimatePitchStrength(segment: Float32Array, sampleRate: number): number {
-  const maxSamples = Math.min(512, segment.length);
-  if (maxSamples < 32) {
-    return 0;
-  }
-
-  const minLag = Math.max(16, Math.floor(sampleRate / 420));
-  const maxLag = Math.min(maxSamples - 1, Math.floor(sampleRate / 70));
-  let best = 0;
-
-  for (let lag = minLag; lag <= maxLag; lag += 1) {
-    let correlation = 0;
-    let energy = 0;
-
-    for (let i = lag; i < maxSamples; i += 1) {
-      const current = segment[i] ?? 0;
-      const previous = segment[i - lag] ?? 0;
-      correlation += current * previous;
-      energy += current * current + previous * previous;
-    }
-
-    if (energy > 0) {
-      best = Math.max(best, (2 * correlation) / energy);
-    }
-  }
-
-  return Math.max(0, best);
-}
-
-function extractFeatures(samples: Float32Array, sampleRateHz: number): Float32Array {
-  const segmentCount = 24;
-  const featuresPerSegment = 8;
-  const embedding = new Float32Array(segmentCount * featuresPerSegment);
-  const segmentLength = Math.max(1, Math.floor(samples.length / segmentCount));
-
-  for (let segmentIndex = 0; segmentIndex < segmentCount; segmentIndex += 1) {
-    const start = segmentIndex * segmentLength;
-    const end =
-      segmentIndex === segmentCount - 1
-        ? samples.length
-        : Math.min(samples.length, start + segmentLength);
-    let sumAbs = 0;
-    let sumSquares = 0;
-    let peak = 0;
-    let crossings = 0;
-    let positive = 0;
-    let attack = 0;
-
-    for (let i = start; i < end; i += 1) {
-      const sample = samples[i] ?? 0;
-      const abs = Math.abs(sample);
-      sumAbs += abs;
-      sumSquares += sample * sample;
-      peak = Math.max(peak, abs);
-      if (sample > 0) positive += 1;
-      if (i > start) {
-        const previous = samples[i - 1] ?? 0;
-        if ((sample >= 0 && previous < 0) || (sample < 0 && previous >= 0)) {
-          crossings += 1;
-        }
-        attack += Math.max(0, abs - Math.abs(previous));
-      }
-    }
-
-    const length = Math.max(1, end - start);
-    const rms = Math.sqrt(sumSquares / length);
-    const offset = segmentIndex * featuresPerSegment;
-    
-    embedding[offset] = sumAbs / length;
-    embedding[offset + 1] = rms;
-    embedding[offset + 2] = crossings / length;
-    embedding[offset + 3] = Math.min(1, peak);
-    embedding[offset + 4] = rms > 0 ? Math.min(1, peak / rms / 8) : 0;
-    embedding[offset + 5] = positive / length;
-    embedding[offset + 6] = Math.min(1, (attack / length) * 20);
-
-    const segmentSamples = samples.slice(start, end);
-    const pitchStrength = estimatePitchStrength(segmentSamples, sampleRateHz);
-    const quietness = 1 - Math.min(1, rms * 4);
-    embedding[offset + 7] = Math.min(1, pitchStrength + quietness * 0.12);
-  }
-
-  // Normalize L2
-  let norm = 0;
-  for (let i = 0; i < embedding.length; i++) norm += embedding[i] * embedding[i];
-  norm = Math.sqrt(norm);
-  if (norm > 0) {
-    for (let i = 0; i < embedding.length; i++) embedding[i] /= norm;
-  }
-  return embedding;
 }
 
 chrome.runtime.onInstalled.addListener(handleInstalled);

@@ -10,16 +10,6 @@ export const LANGUAGE_OPTIONS: ReadonlyArray<{
     label: 'English',
     historySubtitle: 'All your filtered conversations in English',
   },
-  {
-    id: 'hi',
-    label: 'Hindi',
-    historySubtitle: 'All your filtered conversations in Hindi',
-  },
-  {
-    id: 'mr',
-    label: 'Marathi',
-    historySubtitle: 'All your filtered conversations in Marathi',
-  },
 ];
 
 export function languageHistorySubtitle(lang: AppLanguage): string {

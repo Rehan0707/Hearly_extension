@@ -163,10 +163,7 @@ export class EncryptedLocalStorage {
       });
     } catch (err) {
       logger.error('[Hearly Crypto] Encryption failed for key:', key, err);
-      // Fallback: save unencrypted on critical failure to avoid breaking app functionality
-      return new Promise((resolve) => {
-        chrome.storage.local.set({ [key]: JSON.stringify(data) }, resolve);
-      });
+      throw err;
     }
   }
 

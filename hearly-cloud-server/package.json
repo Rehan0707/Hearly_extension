@@ -1,0 +1,11 @@
+{
+  "name": "hearly-cloud-server",
+  "version": "1.0.0",
+  "description": "Minimal Model Delivery and Metadata Backend for Hearly",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  }
+}

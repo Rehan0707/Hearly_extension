@@ -3,11 +3,11 @@ import { Button, Modal } from '@/ui/shared';
 import { AppFooter } from './AppFooter';
 import { VoiceProfileCard } from './VoiceProfileCard';
 import { SensitivityCard } from './SensitivityCard';
+import { TranscriptionCard } from './TranscriptionCard';
 
 export interface SettingsTabProps {
   userName: string;
   threshold: number;
-  subscription?: { isPro: boolean; planName: string } | null;
   onThresholdChange: (v: number) => void;
   onRetrain: () => void;
   onRemoveConfirmed: () => void;
@@ -16,7 +16,6 @@ export interface SettingsTabProps {
 export function SettingsTab({
   userName,
   threshold,
-  subscription,
   onThresholdChange,
   onRetrain,
   onRemoveConfirmed,
@@ -46,7 +45,9 @@ export function SettingsTab({
           onThresholdChange={onThresholdChange}
         />
 
-        <AppFooter subscription={subscription} />
+        <TranscriptionCard />
+
+        <AppFooter />
       </div>
 
       <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)}>

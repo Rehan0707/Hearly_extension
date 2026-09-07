@@ -40,3 +40,13 @@ __pycache__/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Models & Large Binaries
+exports/
+**/exports/
+*.onnx
+*.onnx.data
+*.ckpt
+*.safetensors
+test_fixed.onnx
+hearly-model/hearly-model/

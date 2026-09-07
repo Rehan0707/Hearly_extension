@@ -56,7 +56,7 @@ def fit_length(waveform: torch.Tensor, seconds: float, sample_rate: int = TARGET
 def log_mel_spectrogram(
     waveform: torch.Tensor,
     sample_rate: int = TARGET_SAMPLE_RATE,
-    n_mels: int = 64,
+    n_mels: int = 80,
 ) -> torch.Tensor:
     transform = torchaudio.transforms.MelSpectrogram(
         sample_rate=sample_rate,
@@ -64,8 +64,8 @@ def log_mel_spectrogram(
         hop_length=160,
         win_length=400,
         n_mels=n_mels,
-        f_min=40,
-        f_max=7600,
+        f_min=0,
+        f_max=8000,
         power=2.0,
     )
     mel = transform(waveform.unsqueeze(0)).squeeze(0)

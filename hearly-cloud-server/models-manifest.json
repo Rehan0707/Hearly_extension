@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "updated_at": "2026-08-15T08:00:00Z",
+  "models": {
+    "speaker": {
+      "model_id": "speechbrain/spkrec-ecapa-voxceleb",
+      "version": "1.0.0",
+      "format": "onnx",
+      "url": "https://github.com/Rehan0707/Hearly_extension/releases/download/models-v1/hearly-speaker-ecapa.onnx",
+      "fallback_url": "models/hearly-speaker-ecapa.onnx",
+      "checksum": "sha256:e7a81e956484bb75b62a1bac0fe13249ae3f48e3af100466204b7ef01fa84708",
+      "byte_size": 83439414,
+      "embedding_dim": 192,
+      "sample_rate": 16000
+    },
+    "stt": {
+      "model_id": "Xenova/whisper-tiny.en",
+      "version": "1.0.0",
+      "format": "transformers.js",
+      "url": "https://huggingface.co/Xenova/whisper-tiny.en",
+      "language": "en",
+      "quantized": true
+    }
+  }
+}

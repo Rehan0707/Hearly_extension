@@ -1,0 +1,244 @@
+# Hearly — Full Project Audit & Progress Report
+
+## Executive Summary
+
+Hearly is an **AI-powered voice isolation and meeting transcription Chrome extension** that intercepts your microphone stream during Google Meet, Zoom, and MS Teams calls to (a) suppress background noise and other speakers' voices and (b) provide real-time speech-to-text transcription. The codebase is **~80% complete** — the architecture is sound and the core pipeline works end-to-end, but critical ML model and security gaps prevent a production launch today.
+
+---
+
+## 1. Architecture Overview
+
+```mermaid
+flowchart LR
+    subgraph "Meeting Page (meet/zoom/teams)"
+        CS["Content Script<br>(meet.ts / zoom.ts / teams.ts)"]
+        INJ["Injected Mic Patch<br>(injected-mic.ts)"]
+        AW["AudioWorklet<br>(hearly-processor.ts)"]
+    end
+
+    subgraph "Extension Background"
+        BG["Service Worker<br>(background.ts)"]
+        ONNX_S["Speaker Model<br>(localSpeakerModel.ts)"]
+        ONNX_T["STT Model<br>(localSttModel.ts)"]
+    end
+
+    subgraph "Popup UI (React)"
+        POP["Popup App<br>(popup.tsx)"]
+        ENROLL["Enrollment Flow"]
+        HIST["History Tab"]
+        SET["Settings Tab"]
+    end
+
+    subgraph "Cloud Services"
+        GROQ["Groq Whisper API"]
+        CLOUD["Hearly Cloud Server"]
+        FB["Firebase / Firestore"]
+        SUPA["Supabase (pgvector)"]
+    end
+
+    INJ -->|"patches getUserMedia"| AW
+    AW -->|"VOICE_WINDOW samples"| CS
+    CS -->|"HEARLY_VERIFY_VOICE_WINDOW"| BG
+    BG -->|"ONNX inference"| ONNX_S
+    BG -->|"HEARLY_TRANSCRIBE_CHUNK"| ONNX_T
+    BG -.->|"fallback"| GROQ
+    BG -.->|"fallback"| CLOUD
+    POP -->|"Enrollment audio"| ONNX_S
+    POP -->|"Profile sync"| FB
+    POP -.->|"Vector store"| SUPA
+```
+
+---
+
+## 2. Frontend Assessment
+
+### What's Built ✅
+| Component | Status | Quality |
+|---|---|---|
+| **Popup Shell** (380×600 fixed layout) | ✅ Complete | High — polished dark UI with Tailwind |
+| **Enrollment Flow** (3-phase wizard) | ✅ Complete | High — 5-phrase recording, waveform viz, name input |
+| **Home Panel** (enrolled state) | ✅ Complete | Good — shows voice match score, speech activity, live transcript snippet |
+| **Voice Focus Toggle** | ✅ Complete | Good — syncs with content script filter state |
+| **Transcript Toggle** | ✅ Complete | Good — starts/stops tab audio capture + mic recording |
+| **History Tab** | ✅ Complete | Good — shows stored encrypted transcript entries |
+| **Settings Tab** | ✅ Complete | Good — threshold slider, retrain, remove profile, Groq API key |
+| **Meeting Banner** | ✅ Complete | High — glassmorphic in-page banner with animated logo |
+| **Subtitle Overlay** | ✅ Complete | High — floating subtitle with speaker/language badges |
+| **Hearly Indicator** (bottom-right pill) | ✅ Complete | Good — ON/OFF toggle with live status dot |
+| **Roadmap Modal** | ✅ Complete | Good — V2 feature preview |
+
+### Frontend Issues ⚠️
+- **No error boundary** — a crash in any component white-screens the entire popup
+- **No loading skeleton** — shows a plain "Loading..." text while restoring state
+- **Subscription UI** scaffolded but **payment flow is client-side trust only** (see Security section)
+- `ScriptProcessorNode` used in `StreamingRecorder` VAD — this is **deprecated** and will be removed from Chrome
+
+---
+
+## 3. Backend / Extension Logic Assessment
+
+### Core Audio Pipeline
+
+The pipeline architecture is **well-designed**:
+
+1. **Content scripts** (`meet.ts`, `zoom.ts`, `teams.ts`) detect meetings via URL pattern matching and DOM observation
+2. **`injected-mic.ts`** patches `navigator.mediaDevices.getUserMedia` at `MAIN` world to intercept the meeting app's mic request
+3. **`hearly-processor.ts`** (AudioWorklet) runs at the audio thread — performs VAD, builds a ring buffer, extracts features, and applies gain gating
+4. **`background.ts`** (Service Worker) handles ONNX inference for speaker verification and STT, manages sessions, and persists transcripts
+
+### Voice Isolation Logic
+
+| Aspect | Implementation | Assessment |
+|---|---|---|
+| **Enrollment** | Records 5 phrases, extracts 192-dim embedding via ONNX or fallback features | ✅ Sound approach |
+| **Real-time matching** | AudioWorklet extracts features every 350ms, compares against enrolled embedding | ✅ Good — dual-path (in-worklet fallback + background ONNX) |
+| **Gain gating** | Binary match/suppress with 120ms look-ahead buffer | ⚠️ Aggressive — could clip transitions |
+| **Fallback fingerprint** | 192-dim vector from 24 segments × 8 hand-crafted features (RMS, ZCR, pitch, etc.) | ⚠️ Not robust — works for demo, not production speaker verification |
+
+### Transcription Pipeline
+
+| Aspect | Implementation | Assessment |
+|---|---|---|
+| **Priority 1: Groq API** | Whisper-large-v3-turbo via user-provided API key | ✅ Good — fast, accurate |
+| **Priority 2: Local ONNX STT** | Wav2Vec2-base-960h exported to ONNX, greedy CTC decode | ⚠️ Model is a **dummy** — see Models section |
+| **Priority 3: Cloud Server** | Configurable proxy to Whisper API | ⚠️ Server doesn't exist in this repo |
+| **Fallback** | "Speaking..." / "Meeting speech detected..." placeholder | ✅ Graceful degradation |
+
+### What Works Right Now 🟢
+- Extension builds and loads in Chrome
+- Meeting detection works for Meet, Zoom, Teams
+- Mic interception and AudioWorklet pipeline runs
+- Enrollment flow records audio and saves an embedding
+- Fallback (hand-crafted) voice matching produces similarity scores
+- Groq-powered transcription works if user provides API key
+- Transcript entries are AES-GCM encrypted in local storage
+- Subtitle overlay renders on meeting pages
+- Firebase auth (Google + anonymous) and Firestore profile sync scaffolded
+
+---
+
+## 4. ML Models — Critical Gap 🔴
+
+### Current State of Shipped Models
+
+| File | Size | Status |
+|---|---|---|
+| `hearly-speaker-v1.onnx` | 3.5 MB | ⚠️ **DUMMY MODEL** — a random `Conv1d(64,192,3) → AvgPool` |
+| `hearly-speaker-v1.onnx.data` | 3.4 MB | Weights file for dummy model |
+| `hearly-stt-wav2vec2.onnx` | 1.6 MB | ⚠️ **Truncated/minimal** — real wav2vec2-base-960h is ~380 MB |
+| `hearly-stt-vocab.json` | 173 B | ⚠️ Suspiciously small — real vocab should be ~1.5 KB |
+
+> [!CAUTION]
+> **The speaker model is literally a random neural network** — it has never been trained on any voice data. The `setup_dev_models.py` script explicitly creates a `DummySpeakerEncoder` with untrained weights. This means ONNX-based voice matching will produce **random, meaningless similarity scores**.
+
+> [!WARNING]
+> The STT model file is **far too small** to be a real Wav2Vec2 model. The real facebook/wav2vec2-base-960h is ~380 MB as ONNX. The 1.6 MB file is likely a failed or truncated export, which will produce **garbled or empty transcriptions**.
+
+### Impact
+- With dummy models, the extension falls back to the hand-crafted 192-dim fingerprint for speaker matching — this has **limited discriminative power** (works somewhat in quiet environments, fails with background noise)
+- Local STT will produce garbage text → users must provide a Groq API key for usable transcription
+- The fallback feature extraction duplicates the same code in **4 separate files** (`background.ts`, `hearly-processor.ts`, `voiceFingerprint.ts`, and `localSpeakerModel.ts`)
+
+---
+
+## 5. Security Assessment 🔴
+
+### Good ✅
+- **AES-GCM encryption** for voice profiles and transcripts in Chrome storage
+- Encryption keys stored in IndexedDB as **non-extractable** CryptoKey objects
+- Key migration path from old `chrome.storage.local` to IndexedDB
+- Firestore rules enforce `auth.uid == userId` ownership
+
+### Critical Issues 🔴
+
+| Issue | Severity | Details |
+|---|---|---|
+| **Subscription is client-side only** | 🔴 High | `HEARLY_WEB_CONFIRM_PAYMENT` simply stores `{ isPro: true }` in local storage. **Any user can set themselves as Pro** via dev tools |
+| **Firebase config has empty API keys** | 🔴 High | Falls back to empty strings — Firebase won't work without real credentials |
+| **Supabase uses anon key for writes** | 🟡 Medium | Direct REST API calls with anon key — no RLS policies are enforced |
+| **Crypto fallback saves plaintext** | 🟡 Medium | On encryption failure, data is saved as plain JSON |
+| **Hardcoded confidence value** | 🟡 Low | Copilot service always returns `confidence: 0.95` regardless of actual result |
+
+---
+
+## 6. Production Readiness Verdict
+
+### ❌ NOT Production Ready
+
+| Requirement | Status | Blocker? |
+|---|---|---|
+| Trained speaker verification model | ❌ Dummy model | 🔴 Yes |
+| Trained/full STT model | ❌ Truncated | 🔴 Yes |
+| Server-side payment verification | ❌ Client-only | 🔴 Yes (if monetizing) |
+| Firebase credentials configured | ❌ Empty env vars | 🔴 Yes |
+| Cloud transcription server | ❌ Not in repo | 🟡 No (Groq works) |
+| End-to-end manual testing | ❌ Not done | 🔴 Yes |
+| Chrome Web Store listing | ❌ Not prepared | 🟡 No |
+| Privacy policy published | ⚠️ Draft exists | 🟡 Semi |
+| Error boundaries in React | ❌ Missing | 🟡 No |
+| Unit test coverage | ⚠️ 9 test files exist | 🟡 Semi |
+
+---
+
+## 7. Recommendations — Should You Change the Backend Logic?
+
+### Keep ✅
+- **AudioWorklet-based pipeline** — correct architecture for real-time audio
+- **Ring buffer + VAD + feature extraction** design pattern in the worklet
+- **Tiered transcription** (Groq → Local ONNX → Cloud → Placeholder) — good fallback chain
+- **AES-GCM encrypted storage** for privacy
+- **Content script per platform** pattern
+- **Message-passing architecture** between content scripts ↔ background ↔ popup
+
+### Change 🔄
+
+| What | Why | Priority |
+|---|---|---|
+| **Train and ship a real ECAPA-TDNN speaker model** | Current dummy model makes ONNX path useless | 🔴 P0 |
+| **Ship a real Wav2Vec2 STT model (or remove local STT)** | 1.6 MB file is not a real model | 🔴 P0 |
+| **Consolidate duplicated feature extraction** | Same 192-dim extraction exists in 4 files | 🟡 P1 |
+| **Replace `ScriptProcessorNode`** in `StreamingRecorder` | Deprecated — use AudioWorklet for VAD too | 🟡 P1 |
+| **Server-side subscription validation** | Client-trust subscription is trivially bypassable | 🔴 P0 (if monetizing) |
+| **Add React error boundaries** | A single crash kills the popup | 🟡 P1 |
+| **Translation service is a stub** | Just prepends `[EN]` to text — no actual translation | 🟡 P2 |
+| **Vector store uses hash-based "embeddings"** | Not real semantic search — use a proper embedding model | 🟡 P2 |
+| **Copilot service is largely a stub** | Fallback answers are hardcoded strings | 🟡 P2 |
+
+### Schema Changes Needed
+- The `VoiceProfile` type is solid — no schema changes needed
+- `TranscriptEntry` is clean — add optional `speakerTag` field when diarization is wired up
+- `AppSettings` should add a `cloudProvider` field if you want to support multiple STT backends
+
+---
+
+## 8. Overall Progress Summary
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    HEARLY PROJECT                       │
+│                                                         │
+│  ████████████████████░░░░░  ~80% Complete               │
+│                                                         │
+│  Frontend UI ........... ███████████████████  95%        │
+│  Audio Pipeline ........ ██████████████████░  90%        │
+│  Content Scripts ....... ██████████████████░  90%        │
+│  Background Worker ..... █████████████████░░  85%        │
+│  State Management ...... ████████████████░░░  80%        │
+│  Encryption/Storage .... ████████████████░░░  80%        │
+│  Tests ................. ████████░░░░░░░░░░░  40%        │
+│  ML Models ............. ██░░░░░░░░░░░░░░░░░  10%  🔴   │
+│  Cloud Services ........ ████░░░░░░░░░░░░░░░  25%       │
+│  Production Readiness .. ███░░░░░░░░░░░░░░░░  15%  🔴   │
+│                                                         │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Open Questions for You
+
+> [!IMPORTANT]
+> 1. **Do you have access to speaker verification training data?** Without it, we can't train the ECAPA-TDNN model. Alternative: use a pre-trained SpeechBrain model and export to ONNX.
+> 2. **Is monetization (Pro plan) a launch requirement?** If yes, you need a backend server for payment verification.
+> 3. **Should we focus on making Groq the primary transcription engine** and remove the local STT path for now?
+> 4. **Are Firebase and Supabase both needed?** The codebase has both, but they serve overlapping purposes.

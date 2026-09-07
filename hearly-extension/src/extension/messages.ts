@@ -29,9 +29,6 @@ export type MessageType =
   | 'HEARLY_WEB_CHECK_EXTENSION'
   | 'HEARLY_WEB_GET_PROFILE'
   | 'HEARLY_WEB_GET_MEETINGS'
-  | 'HEARLY_WEB_CONFIRM_VOICE'
-  | 'HEARLY_WEB_CONFIRM_PAYMENT'
-  | 'HEARLY_WEB_GET_SUBSCRIPTION'
   | 'HEARLY_ASSISTANT_SUGGESTION'
 
 export interface HearlyMessage {
@@ -53,7 +50,7 @@ export interface HearlyMessage {
   threshold?: number
   vadConfidence?: number
   unavailable?: boolean
-  language?: 'en' | 'hi' | 'mr'
+  language?: 'en'
   speaker?: 'you' | 'others' | 'background'
   timestamp?: number
   audioBase64?: string
@@ -63,12 +60,6 @@ export interface HearlyMessage {
   meetings?: unknown
   transcripts?: unknown
   success?: boolean
-  subscription?: {
-    isPro: boolean
-    planName: string
-    paymentId?: string
-    paidAt?: number
-  }
 }
 
 export type Platform = 'meet' | 'zoom' | 'teams' | 'unknown'

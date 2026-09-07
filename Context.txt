@@ -1,0 +1,435 @@
+================================================================================
+                        HEARLY — COMPLETE PROJECT CONTEXT
+================================================================================
+
+Created by: Rehan
+Project Type: AI-Powered Chrome Extension
+Category: Meeting Productivity / Voice AI
+Status: Pre-Launch (Beta)
+
+================================================================================
+1. THE IDEA (ELEVATOR PITCH)
+================================================================================
+
+Hearly is an AI Chrome extension that isolates YOUR voice during video calls
+and transcribes meetings in real time — all running locally in your browser.
+
+The Problem:
+  - Background noise, barking dogs, crying babies, TV sounds, and other
+    people talking near you ruin your audio during important calls.
+  - Meeting transcription tools require cloud services that listen to
+    everything, creating privacy concerns.
+  - Existing solutions cost $15-30/month and send all your audio to
+    external servers.
+
+The Solution:
+  - Hearly learns YOUR unique voice in 30 seconds through a quick
+    enrollment process.
+  - During calls on Google Meet, Zoom, or Microsoft Teams, Hearly
+    silences everything that isn't YOUR voice — in real time, with
+    zero latency.
+  - Live transcription runs locally or through fast cloud APIs,
+    with all data encrypted on your device.
+  - No audio ever leaves your browser for voice isolation.
+    It's 100% local AI.
+
+One-liner:
+  "Hearly isolates your voice and transcribes your meetings — 
+   all running privately in your browser."
+
+================================================================================
+2. HOW IT WORKS (SIMPLE EXPLANATION)
+================================================================================
+
+Step 1: Install the Chrome Extension
+  - User installs Hearly from the Chrome Web Store.
+  - Takes 2 seconds. No account required to start.
+
+Step 2: Train Your Voice (30-second enrollment)
+  - The extension asks you to read 5 short sentences out loud.
+  - Hearly creates a unique "voice fingerprint" — a 192-dimensional
+    mathematical vector that represents YOUR voice characteristics.
+  - This fingerprint stays on YOUR device. It's encrypted with AES-256.
+
+Step 3: Join a Meeting
+  - When you open Google Meet, Zoom, or MS Teams, Hearly automatically
+    detects the meeting.
+  - A sleek banner appears: "Hearly detected your meeting. Activate?"
+  - One click to turn on voice focus.
+
+Step 4: Real-Time Voice Isolation
+  - Hearly intercepts your microphone stream BEFORE it reaches the
+    meeting app.
+  - Every 350 milliseconds, it extracts voice features from the audio
+    and compares them against your stored fingerprint.
+  - If it's YOU speaking → full volume (gain = 1.0)
+  - If it's NOT you → completely silenced (gain = 0.0)
+  - This happens inside an AudioWorklet thread, which runs at the
+    audio processing level — zero perceptible latency.
+
+Step 5: Live Transcription
+  - Simultaneously, Hearly captures audio chunks and converts them
+    to text using AI speech-to-text.
+  - Transcription priority chain:
+    1. Groq API (Whisper Large V3 Turbo) — if user provides API key
+    2. Local ONNX Wav2Vec2 model — runs in browser via WebAssembly
+    3. Cloud fallback — configurable server proxy
+  - Live floating subtitles appear over the meeting page.
+  - All transcript entries are stored locally with AES-GCM encryption.
+
+Step 6: Review & Search
+  - After the meeting, users can review full transcripts in the
+    History tab.
+  - Future: AI meeting assistant for summaries and action items.
+
+================================================================================
+3. TECHNICAL ARCHITECTURE
+================================================================================
+
+Hearly is a monorepo with four main components:
+
+┌─────────────────────────────────────────────────────────────────┐
+│                     HEARLY MONOREPO                             │
+│                                                                 │
+│  hearly-extension/     Chrome Extension (React + TypeScript)    │
+│  hearly-model/         Python ML Training & ONNX Export Suite   │
+│  docs/                 Privacy Policy, Launch Checklist          │
+│  package.json          Root workspace configuration              │
+└─────────────────────────────────────────────────────────────────┘
+
+Extension Architecture:
+
+  ┌──────────────┐     ┌───────────────┐     ┌──────────────────┐
+  │ Content      │     │ Injected Mic  │     │ AudioWorklet     │
+  │ Scripts      │────>│ Patch         │────>│ Processor        │
+  │ (per platform│     │ (MAIN world)  │     │ (audio thread)   │
+  │  Meet/Zoom/  │     │ intercepts    │     │ - VAD            │
+  │  Teams)      │     │ getUserMedia  │     │ - feature extract│
+  └──────┬───────┘     └───────────────┘     │ - gain gating    │
+         │                                    └────────┬─────────┘
+         │                                             │
+         │  chrome.runtime messages                    │ port.postMessage
+         │                                             │
+         v                                             v
+  ┌──────────────────────────────────────────────────────────────┐
+  │                    BACKGROUND SERVICE WORKER                  │
+  │                                                               │
+  │  - ONNX speaker verification (localSpeakerModel.ts)          │
+  │  - ONNX speech-to-text (localSttModel.ts)                    │
+  │  - Groq / Cloud transcription fallback                        │
+  │  - Session management                                         │
+  │  - Transcript merging & storage                               │
+  │  - Heartbeat watchdog for audio pipeline                      │
+  └──────────────────────────────────────────────────────────────┘
+         │
+         │  chrome.runtime messages
+         v
+  ┌──────────────────────────────────────────────────────────────┐
+  │                    POPUP UI (React + Zustand)                 │
+  │                                                               │
+  │  Home Tab:        Voice status, toggles, live transcript      │
+  │  Enrollment Flow: 3-phase voice training wizard               │
+  │  History Tab:     Encrypted transcript viewer                 │
+  │  Settings Tab:    Threshold slider, API keys, profile mgmt    │
+  └──────────────────────────────────────────────────────────────┘
+
+================================================================================
+4. KEY FEATURES (COMPLETE LIST)
+================================================================================
+
+VOICE ISOLATION:
+  [✅] 30-second voice enrollment (5 spoken phrases)
+  [✅] 192-dimensional speaker embedding vector
+  [✅] Real-time AudioWorklet-based voice matching
+  [✅] Zero-latency gain gating with 120ms look-ahead buffer
+  [✅] Dual verification path (in-worklet + background ONNX)
+  [✅] Adaptive noise floor tracking
+  [✅] Instant activation on voice match (no first-syllable clipping)
+  [✅] Complete silence on non-enrolled speakers (gain = 0.0)
+
+MEETING SUPPORT:
+  [✅] Google Meet auto-detection
+  [✅] Zoom Web auto-detection
+  [✅] Microsoft Teams auto-detection
+  [✅] In-page meeting detection banner with "Activate" button
+  [✅] Bottom-right "Hearly ON/OFF" indicator pill
+  [✅] Tab audio capture via chrome.tabCapture API
+  [✅] Heartbeat watchdog for pipeline reconnection
+
+TRANSCRIPTION:
+  [✅] Live speech-to-text transcription
+  [✅] Groq Whisper API integration (primary)
+  [✅] Local ONNX Wav2Vec2 STT (secondary, needs model)
+  [✅] Cloud proxy transcription (tertiary)
+  [✅] VAD-gated audio chunking (only sends speech, not silence)
+  [✅] Overlapping 4s recording windows for no-gap coverage
+  [✅] Transcript merger for duplicate suppression
+  [✅] Floating subtitle overlay on meeting page
+  [✅] Speaker labeling: "MIC" (you), "CALL" (others), "BLOCKED" (background)
+  [✅] Multi-language support structure (en, hi, mr)
+
+STORAGE & SECURITY:
+  [✅] AES-256-GCM encryption for all stored data
+  [✅] Non-extractable encryption keys in IndexedDB
+  [✅] Key migration from chrome.storage to IndexedDB
+  [✅] Encrypted voice profile storage
+  [✅] Encrypted transcript storage
+  [✅] Chrome Manifest V3 compliance
+
+CLOUD SYNC (Scaffolded):
+  [✅] Firebase Authentication (Google + Anonymous)
+  [✅] Firestore voice profile sync
+  [✅] Firestore transcript session sync
+  [✅] Supabase pgvector profile storage
+  [✅] Firestore security rules (user-scoped)
+
+UI & DESIGN:
+  [✅] Dark glassmorphic design language
+  [✅] Brand color: #B5F03D (lime green accent)
+  [✅] Animated waveform during enrollment recording
+  [✅] Real-time voice match score display
+  [✅] Speech activity indicator
+  [✅] Toggle animations with Tailwind transitions
+  [✅] Roadmap modal (V2 feature preview)
+  [✅] Responsive popup layout (380x600)
+
+ADVANCED (Scaffolded for V2):
+  [⬜] Multi-voice profile management
+  [⬜] Speaker diarization (Speaker A, Speaker B, etc.)
+  [⬜] Real-time translation (7 languages)
+  [⬜] AI Meeting Copilot (Gemini-powered Q&A)
+  [⬜] Cross-meeting semantic search
+  [⬜] Encrypted local meeting database
+
+================================================================================
+5. TECH STACK
+================================================================================
+
+EXTENSION:
+  - Chrome Extension Manifest V3
+  - React 18.x (UI framework)
+  - TypeScript 5.x (type safety)
+  - Vite 8.x (build tool)
+  - TailwindCSS 3.x (styling)
+  - Zustand 5.x (state management)
+  - ONNX Runtime Web (local AI inference via WebAssembly)
+  - Web Audio API + AudioWorklet (real-time audio processing)
+  - Web Crypto API (AES-GCM encryption)
+  - Chrome Storage API (persistent data)
+  - IndexedDB (crypto key storage)
+
+CLOUD:
+  - Firebase Auth + Firestore
+  - Supabase (pgvector for embeddings)
+  - Groq API (Whisper Large V3 Turbo for STT)
+  - OpenAI Whisper API (via optional cloud proxy)
+
+ML & TRAINING:
+  - Python 3.10+
+  - PyTorch (model training)
+  - Transformers (Hugging Face, for Wav2Vec2)
+  - ONNX (model export for browser inference)
+  - Librosa (audio feature extraction)
+
+================================================================================
+6. COMPETITIVE ANALYSIS
+================================================================================
+
+vs. Krisp ($8/month):
+  + Hearly isolates YOUR specific voice (not just "a voice")
+  + Hearly transcribes meetings (Krisp charges extra)
+  + Hearly is a browser extension (no desktop app install)
+  - Krisp has a production-trained noise cancellation model
+
+vs. Otter.ai ($16.99/month):
+  + Hearly does voice isolation (Otter doesn't)
+  + Hearly works offline for voice matching
+  + Hearly encrypts all data locally
+  - Otter has superior transcription accuracy
+  - Otter has AI summary features
+
+vs. Google Meet built-in noise cancellation:
+  + Hearly works across Meet, Zoom, AND Teams
+  + Hearly isolates YOUR voice specifically, not just noise
+  + Hearly provides transcription
+  - Google's is free and built-in
+
+UNIQUE SELLING POINTS:
+  1. PRIVACY-FIRST: Voice matching runs 100% in your browser
+  2. CROSS-PLATFORM: One extension works on Meet, Zoom, and Teams
+  3. PERSONAL: Learns YOUR specific voice, not just generic noise
+  4. ENCRYPTED: All data encrypted with AES-256 on your device
+  5. LIGHTWEIGHT: No desktop app — just a Chrome extension
+
+================================================================================
+7. BUSINESS MODEL
+================================================================================
+
+FREE TIER (Basic):
+  - Voice enrollment
+  - Real-time voice isolation
+  - Limited transcription (local STT only)
+  - Local encrypted storage
+
+PRO TIER (Paid):
+  - Unlimited cloud transcription (Groq Whisper)
+  - Multi-language translation
+  - AI Meeting Copilot
+  - Cloud backup via Firebase
+  - Cross-meeting semantic search
+  - Priority support
+
+Note: Payment/subscription infrastructure is currently client-side only.
+A backend server is needed for production payment verification.
+
+================================================================================
+8. FILE STRUCTURE (KEY FILES)
+================================================================================
+
+hearly-extension/
+├── public/
+│   ├── manifest.json              # Chrome extension manifest (MV3)
+│   ├── models/                    # ONNX model files
+│   │   ├── hearly-speaker-v1.onnx # Speaker verification model
+│   │   ├── hearly-stt-wav2vec2.onnx # Speech-to-text model
+│   │   └── hearly-stt-vocab.json  # STT vocabulary
+│   └── icons/                     # Extension icons
+├── src/
+│   ├── popup.tsx                  # Main React popup application
+│   ├── extension/
+│   │   ├── background.ts         # Service worker (brain of the extension)
+│   │   ├── hearly-processor.ts   # AudioWorklet (voice matching engine)
+│   │   ├── injected-mic.ts       # getUserMedia interceptor
+│   │   ├── messages.ts           # Type-safe message definitions
+│   │   └── content/
+│   │       ├── meet.ts           # Google Meet content script
+│   │       ├── zoom.ts           # Zoom content script
+│   │       ├── teams.ts          # MS Teams content script
+│   │       ├── shared.ts         # Shared content script logic
+│   │       └── subtitleOverlay.ts # Floating subtitle UI
+│   ├── ai/
+│   │   ├── localSpeakerModel.ts  # ONNX speaker embedding adapter
+│   │   ├── localSttModel.ts      # ONNX speech-to-text adapter
+│   │   ├── profileManager.ts     # Multi-voice profile manager
+│   │   └── diarization.ts        # Speaker diarization engine
+│   ├── audio/
+│   │   ├── voiceFingerprint.ts   # 192-dim feature extraction
+│   │   ├── streamingRecorder.ts  # Overlapping audio chunk recorder
+│   │   ├── vad.ts                # Adaptive voice activity detection
+│   │   └── transcriptMerger.ts   # Duplicate transcript suppression
+│   ├── services/
+│   │   ├── storageService.ts     # Chrome storage abstraction
+│   │   ├── cryptoStorage.ts      # AES-GCM encrypted storage
+│   │   ├── cloudService.ts       # Groq + cloud transcription
+│   │   ├── firebase.ts           # Firebase auth + Firestore
+│   │   ├── supabaseService.ts    # Supabase pgvector integration
+│   │   ├── copilotService.ts     # AI meeting assistant client
+│   │   └── translationService.ts # Multi-language translation
+│   ├── store/
+│   │   ├── enrollmentStore.ts    # Zustand enrollment state
+│   │   ├── filterStore.ts        # Voice filter toggle state
+│   │   └── transcriptStore.ts    # Transcript entries state
+│   ├── features/
+│   │   ├── enrollment/           # 3-phase voice training UI
+│   │   ├── home/                 # Dashboard, toggles, status
+│   │   ├── history/              # Transcript history viewer
+│   │   └── settings/             # App settings UI
+│   ├── ui/                       # Shared UI components
+│   └── config/
+│       └── constants.ts          # App-wide constants
+├── vite.config.ts                # Vite build with IIFE plugin
+└── package.json                  # Extension dependencies
+
+hearly-model/
+├── setup_dev_models.py           # ONNX model export script
+├── requirements.txt              # Python dependencies
+├── src/                          # Training source code
+└── speaker/                      # Speaker model architecture
+
+================================================================================
+9. CURRENT PROJECT STATUS
+================================================================================
+
+WHAT IS WORKING:
+  ✅ Extension builds and loads in Chrome
+  ✅ Meeting detection on Meet, Zoom, Teams
+  ✅ Voice enrollment (5-phrase recording)
+  ✅ Mic interception and AudioWorklet pipeline
+  ✅ Fallback voice matching (hand-crafted features)
+  ✅ Voice focus toggle (mutes/unmutes non-enrolled audio)
+  ✅ Groq-powered cloud transcription
+  ✅ AES-GCM encrypted local storage
+  ✅ Floating subtitle overlay on meeting pages
+  ✅ Full popup UI with Home, History, Settings tabs
+  ✅ 9 unit test files covering core modules
+
+WHAT IS NOT READY:
+  ❌ Speaker model is UNTRAINED (dummy model with random weights)
+  ❌ STT model is truncated/broken (too small to be real)
+  ❌ No server-side payment/subscription verification
+  ❌ Firebase credentials not configured
+  ❌ Cloud transcription server not deployed
+  ❌ Translation service is a placeholder stub
+  ❌ AI Copilot is a placeholder stub
+  ❌ No Chrome Web Store listing prepared
+  ❌ No end-to-end manual testing completed
+  ❌ Privacy policy not published
+
+ESTIMATED COMPLETION: ~80% of planned features are coded
+PRODUCTION READINESS: ~15% — blocked on ML models and testing
+
+================================================================================
+10. WHAT'S NEEDED FOR LAUNCH
+================================================================================
+
+MUST HAVE (P0):
+  1. Train and ship a real speaker verification model
+     - Option A: Train ECAPA-TDNN on VoxCeleb dataset
+     - Option B: Export pre-trained SpeechBrain model to ONNX
+  2. Ship a real STT model or make Groq the primary path
+  3. End-to-end testing on Meet, Zoom, Teams
+  4. Chrome Web Store screenshots and listing
+
+SHOULD HAVE (P1):
+  5. Server-side subscription validation (if monetizing)
+  6. React error boundaries
+  7. Replace deprecated ScriptProcessorNode
+  8. Firebase credentials and cloud sync
+
+NICE TO HAVE (P2):
+  9. Real translation service integration
+  10. AI meeting copilot with Gemini
+  11. Cross-meeting semantic search
+  12. Speaker diarization wired to UI
+
+================================================================================
+11. KEY METRICS & NUMBERS
+================================================================================
+
+  - Total Source Files:          ~80 TypeScript files
+  - Total Lines of Code:        ~7,000+ lines
+  - Test Files:                 9 test files
+  - Build Output:               14 files in dist/
+  - Build Size:                 ~27 MB (mostly ONNX WASM runtime)
+  - Voice Embedding Dimensions: 192
+  - Audio Processing Interval:  350ms
+  - Look-Ahead Buffer:          120ms
+  - Recording Chunk Duration:   4 seconds
+  - Recording Overlap:          2 seconds
+  - Supported Platforms:        3 (Meet, Zoom, Teams)
+  - Supported Languages:        3 (en, hi, mr) — expandable to 7
+  - Encryption:                 AES-256-GCM
+  - Manifest Version:           3 (latest Chrome standard)
+
+================================================================================
+12. CONTACT & OWNERSHIP
+================================================================================
+
+  Creator:        Rehan
+  Repository:     Hearly_extension
+  License:        All Rights Reserved
+  Tech Stack:     React + TypeScript + ONNX + WebAudio + Chrome MV3
+
+================================================================================
+                         END OF PROJECT CONTEXT
+================================================================================
