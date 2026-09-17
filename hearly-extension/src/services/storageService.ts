@@ -9,17 +9,39 @@ const isChromeExtension = (): boolean =>
 
 export async function loadVoiceProfile(): Promise<VoiceProfile | null> {
   if (!isChromeExtension()) return null;
-  const profile = await EncryptedLocalStorage.decryptAndGet<VoiceProfile>(STORAGE_KEYS.voiceProfile);
-  if (!profile || typeof profile !== 'object') return null;
+  try {
+    const profile = await EncryptedLocalStorage.decryptAndGet<VoiceProfile>(STORAGE_KEYS.voiceProfile);
+    if (profile && typeof profile === 'object') {
+      return {
+        ...profile,
+        embeddingModel: profile.embeddingModel ?? 'fallback',
+        embedding:
+          profile.embedding instanceof Float32Array
+            ? profile.embedding
+            : new Float32Array(profile.embedding),
+      };
+    }
+  } catch (err) {
+    logger.warn('[Hearly Storage] Encrypted profile load failed or unavailable in origin, falling back to runtime profile:', err);
+  }
 
-  return {
-    ...profile,
-    embeddingModel: profile.embeddingModel ?? 'fallback',
-    embedding:
-      profile.embedding instanceof Float32Array
-        ? profile.embedding
-        : new Float32Array(profile.embedding),
-  };
+  try {
+    const runtime = await loadRuntimeProfile();
+    if (runtime && runtime.embedding) {
+      return {
+        id: runtime.id ?? 'runtime-profile',
+        userName: runtime.userName ?? 'User',
+        embedding: new Float32Array(runtime.embedding),
+        embeddingModel: runtime.embeddingModel ?? 'fallback',
+        enrolledAt: runtime.enrolledAt ?? Date.now(),
+        isActive: true,
+      };
+    }
+  } catch (err) {
+    logger.error('[Hearly Storage] Runtime profile load failed:', err);
+  }
+
+  return null;
 }
 
 export async function saveVoiceProfile(profile: VoiceProfile): Promise<void> {

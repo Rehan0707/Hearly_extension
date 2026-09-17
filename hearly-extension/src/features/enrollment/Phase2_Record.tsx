@@ -47,6 +47,7 @@ export interface Phase2_RecordProps {
     phraseAudio: Blob[],
     modelStatus: SpeakerModelStatus,
   ) => void;
+  onProcessingChange?: (isProcessing: boolean) => void;
 }
 
 function normalizeWords(value: string) {
@@ -150,13 +151,16 @@ function SiriWaveform({
   active,
   volume,
   complete,
+  processing = false,
 }: {
   active: boolean;
   volume: number;
   complete: boolean;
+  processing?: boolean;
 }) {
-  const scale = active ? 1.0 + (volume / 100) * 1.5 : complete ? 0.9 : 0.8;
-  const opacity = active ? 0.85 : complete ? 0.35 : 0.25;
+  const scale = processing ? 1.1 : active ? 1.0 + (volume / 100) * 1.5 : complete ? 0.9 : 0.8;
+  const opacity = processing ? 0.75 : active ? 0.85 : complete ? 0.35 : 0.25;
+  const isAnimating = active || processing;
 
   return (
     <div
@@ -168,7 +172,7 @@ function SiriWaveform({
         style={{
           transform: `translateX(-60px) scale(${scale * 0.95})`,
           opacity: opacity,
-          animation: active ? 'siri-float-left 3.5s infinite ease-in-out' : 'none'
+          animation: isAnimating ? 'siri-float-left 3.5s infinite ease-in-out' : 'none'
         }}
       />
       <div 
@@ -176,7 +180,7 @@ function SiriWaveform({
         style={{
           transform: `translateX(0px) scale(${scale * 1.15})`,
           opacity: opacity,
-          animation: active ? 'siri-float-center 2.8s infinite ease-in-out' : 'none'
+          animation: isAnimating ? 'siri-float-center 2.8s infinite ease-in-out' : 'none'
         }}
       />
       <div 
@@ -184,12 +188,16 @@ function SiriWaveform({
         style={{
           transform: `translateX(60px) scale(${scale * 0.85})`,
           opacity: opacity,
-          animation: active ? 'siri-float-right 3.2s infinite ease-in-out' : 'none'
+          animation: isAnimating ? 'siri-float-right 3.2s infinite ease-in-out' : 'none'
         }}
       />
       
       <div className="absolute inset-0 flex items-center justify-center">
-        {active ? (
+        {processing ? (
+          <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-hearly-accent animate-pulse drop-shadow-[0_0_8px_rgba(181,240,61,0.4)] font-sans">
+            Building Profile...
+          </span>
+        ) : active ? (
           <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-hearly-accent animate-pulse drop-shadow-[0_0_8px_rgba(181,240,61,0.4)] font-sans">
             Listening...
           </span>
@@ -228,6 +236,7 @@ export function Phase2_Record({
   hasRecording,
   onToggleRecord,
   onTrainingComplete,
+  onProcessingChange,
 }: Phase2_RecordProps) {
   const phrases = useMemo(() => buildPhrases(), []);
   const phraseWords = useMemo(
@@ -250,6 +259,7 @@ export function Phase2_Record({
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const [isProcessingPhrase, setIsProcessingPhrase] = useState(false);
   const completeNotifiedRef = useRef(false);
+  const completingPhraseRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -290,8 +300,13 @@ export function Phase2_Record({
       }
       setRecordingError(null);
       completeNotifiedRef.current = false;
+      completingPhraseRef.current = false;
     }
   }, [isRecording, hasRecording, phraseReadyNext]);
+
+  useEffect(() => {
+    onProcessingChange?.(isProcessingPhrase);
+  }, [isProcessingPhrase, onProcessingChange]);
 
   useEffect(() => {
     if (!isRecording || hasRecording || phraseReadyNext) {
@@ -424,49 +439,69 @@ export function Phase2_Record({
     mediaRecorderRef.current = null;
     mediaStreamRef.current = null;
 
-    try {
-      if (blob.size < 800) {
-        setRecordingError("I didn't get the voice. Please try again or speak this properly.");
-        return null;
-      }
-      phraseAudioRef.current.push(blob);
-      logger.info(
-        `[Hearly] Phrase ${phraseAudioRef.current.length}/${phrases.length} captured — ` +
-        `${(blob.size / 1024).toFixed(1)} KB of audio recorded`,
-      );
-      return blob;
-    } catch {
+    if (blob.size < 800) {
       setRecordingError("I didn't get the voice. Please try again or speak this properly.");
       return null;
-    } finally {
-      setIsProcessingPhrase(false);
     }
+    phraseAudioRef.current.push(blob);
+    logger.info(
+      `[Hearly] Phrase ${phraseAudioRef.current.length}/${phrases.length} captured — ` +
+      `${(blob.size / 1024).toFixed(1)} KB of audio recorded`,
+    );
+    return blob;
   };
 
   const completePhrase = async () => {
-    const phraseBlob = await finishPhraseCapture();
+    setIsProcessingPhrase(true);
+    let phraseBlob: Blob | null = null;
+    try {
+      phraseBlob = await finishPhraseCapture();
+    } catch (err) {
+      logger.warn('[Hearly] finishPhraseCapture error:', err);
+      setRecordingError("I didn't get the voice. Please try again or speak this properly.");
+    }
+
     if (!phraseBlob) {
+      setIsProcessingPhrase(false);
+      completingPhraseRef.current = false;
       onToggleRecord();
       return;
     }
 
     if (isFinalPhrase && !completeNotifiedRef.current) {
       completeNotifiedRef.current = true;
-      logger.info('[Hearly] All phrases recorded. Generating voice embedding...');
-      const { embedding, modelStatus } = await embedEnrollmentAudio(phraseAudioRef.current);
-      logger.info(
-        `[Hearly] ✅ Voice training complete! Model: ${modelStatus}, ` +
-        `Embedding dim: ${embedding.length}, ` +
-        `Norm: ${Math.sqrt(Array.from(embedding).reduce((s, v) => s + v * v, 0)).toFixed(4)}`,
-      );
-      onTrainingComplete(
-        embedding,
-        [...phraseAudioRef.current],
-        modelStatus,
-      );
-      return;
+      try {
+        logger.info('[Hearly] All phrases recorded. Generating voice embedding...');
+        const { embedding, modelStatus } = await embedEnrollmentAudio(phraseAudioRef.current);
+        logger.info(
+          `[Hearly] ✅ Voice training complete! Model: ${modelStatus}, ` +
+          `Embedding dim: ${embedding.length}, ` +
+          `Norm: ${Math.sqrt(Array.from(embedding).reduce((s, v) => s + v * v, 0)).toFixed(4)}`,
+        );
+        onTrainingComplete(
+          embedding,
+          [...phraseAudioRef.current],
+          modelStatus,
+        );
+        return;
+      } catch (err) {
+        logger.error('[Hearly] Failed to generate voice profile:', err);
+        setRecordingError('Failed to generate voice profile. Please record the phrase again.');
+        completeNotifiedRef.current = false;
+        completingPhraseRef.current = false;
+        phraseAudioRef.current.pop();
+        setPhraseReadyNext(false);
+        setActiveWord(0);
+        activeWordRef.current = 0;
+        onToggleRecord();
+        return;
+      } finally {
+        setIsProcessingPhrase(false);
+      }
     }
 
+    setIsProcessingPhrase(false);
+    completingPhraseRef.current = false;
     onToggleRecord();
   };
 
@@ -530,6 +565,10 @@ export function Phase2_Record({
         setActiveWord(nextMatchedWords);
 
         if (nextMatchedWords >= targetWords.length) {
+          if (completingPhraseRef.current) {
+            return;
+          }
+          completingPhraseRef.current = true;
           setPhraseReadyNext(true);
           stopRecognition(recognition);
 
@@ -620,6 +659,7 @@ export function Phase2_Record({
   }, [hasRecording, phraseWords, phrases.length]);
 
   const handlePrimaryRecordAction = () => {
+    completingPhraseRef.current = false;
     if (!isSpeechPermanentlyUnsupported.current) {
       setSpeechSupported(true);
     }
@@ -636,6 +676,7 @@ export function Phase2_Record({
   };
 
   const handleNextPhrase = () => {
+    completingPhraseRef.current = false;
     if (!isSpeechPermanentlyUnsupported.current) {
       setSpeechSupported(true);
     }
@@ -675,7 +716,7 @@ export function Phase2_Record({
         </div>
 
         <div className="mt-4">
-          <SiriWaveform active={isRecording} volume={volume} complete={hasRecording} />
+          <SiriWaveform active={isRecording} volume={volume} complete={hasRecording} processing={isProcessingPhrase} />
         </div>
 
         {recordingError ? (
@@ -795,7 +836,12 @@ export function Phase2_Record({
           {isRecording && !hasRecording && !speechSupported && (
             <button
               type="button"
+              disabled={isProcessingPhrase}
               onClick={async () => {
+                if (completingPhraseRef.current) {
+                  return;
+                }
+                completingPhraseRef.current = true;
                 if (recognitionRef.current) {
                   stopRecognition(recognitionRef.current);
                 }
@@ -805,7 +851,7 @@ export function Phase2_Record({
                 setPhraseReadyNext(true);
                 await completePhrase();
               }}
-              className="mx-auto rounded-full border border-hearly-accent/30 bg-hearly-accent/[0.08] px-4 py-1.5 text-[11px] font-semibold text-hearly-accent transition-all duration-300 hover:border-hearly-accent/50 hover:bg-hearly-accent/[0.12] hover:text-white"
+              className="mx-auto rounded-full border border-hearly-accent/30 bg-hearly-accent/[0.08] px-4 py-1.5 text-[11px] font-semibold text-hearly-accent transition-all duration-300 hover:border-hearly-accent/50 hover:bg-hearly-accent/[0.12] hover:text-white disabled:opacity-50"
             >
               Done Speaking
             </button>
@@ -814,7 +860,9 @@ export function Phase2_Record({
       )}
       <p className="text-[12px] font-medium text-hearly-secondary">
         {isProcessingPhrase
-          ? 'Saving this phrase to your voice profile'
+          ? isFinalPhrase
+            ? 'Generating voice profile... Please wait.'
+            : 'Saving this phrase to your voice profile...'
           : isRecording
           ? speechSupported
             ? 'Read the highlighted phrase aloud'

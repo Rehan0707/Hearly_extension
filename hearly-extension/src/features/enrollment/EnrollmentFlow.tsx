@@ -72,6 +72,7 @@ export function EnrollmentFlow({ onClose, onComplete }: EnrollmentFlowProps) {
     return false;
   });
   const [hasRecording, setHasRecording] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
   const [voiceEmbedding, setVoiceEmbedding] = useState<Float32Array | null>(null);
   const [embeddingModel, setEmbeddingModel] = useState<SpeakerModelStatus>('fallback');
   const [cloudProfileId, setCloudProfileId] = useState<string | undefined>();
@@ -85,6 +86,7 @@ export function EnrollmentFlow({ onClose, onComplete }: EnrollmentFlowProps) {
     void audio;
     setHasRecording(true);
     setIsRecording(false);
+    setIsProcessing(false);
   }, []);
 
   const trainVoice = () => {
@@ -174,12 +176,14 @@ export function EnrollmentFlow({ onClose, onComplete }: EnrollmentFlowProps) {
                     });
                   }}
                   onTrainingComplete={handleTrainingComplete}
+                  onProcessingChange={setIsProcessing}
                 />
               </div>
               <div className="mt-6 flex gap-3 pb-1">
                 <Button
                   variant="secondary"
                   className={`flex-1 ${secondaryButtonClass}`}
+                  disabled={isProcessing}
                   onClick={() => setStep(0)}
                 >
                   Back
@@ -187,10 +191,10 @@ export function EnrollmentFlow({ onClose, onComplete }: EnrollmentFlowProps) {
                 <Button
                   variant="secondary"
                   className={`flex-1 ${primaryButtonClass}`}
-                  disabled={!hasRecording || !voiceEmbedding}
+                  disabled={!hasRecording || !voiceEmbedding || isProcessing}
                   onClick={trainVoice}
                 >
-                  Train Voice
+                  {isProcessing ? 'Building Profile...' : 'Train Voice'}
                 </Button>
               </div>
             </>

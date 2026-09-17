@@ -158,8 +158,14 @@ export class EncryptedLocalStorage {
       );
 
       const payload = `${bufferToBase64(iv.buffer)}:${bufferToBase64(encrypted)}`;
-      return new Promise((resolve, reject) => {
-        chrome.storage.local.set({ [key]: payload }, resolve);
+      return new Promise<void>((resolve, reject) => {
+        chrome.storage.local.set({ [key]: payload }, () => {
+          if (chrome.runtime?.lastError) {
+            reject(chrome.runtime.lastError);
+          } else {
+            resolve();
+          }
+        });
       });
     } catch (err) {
       logger.error('[Hearly Crypto] Encryption failed for key:', key, err);

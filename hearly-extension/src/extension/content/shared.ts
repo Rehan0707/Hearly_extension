@@ -107,10 +107,7 @@ export function installMicBridge(platform: string) {
           type: 'MIC_STATE',
           requestId: data.requestId,
           enabled: result.hearly_filter?.isActive !== false,
-          embedding:
-            embeddingModel === 'fallback'
-              ? (profile?.embedding ? Array.from(profile.embedding) : null)
-              : null,
+          embedding: profile?.embedding ? Array.from(profile.embedding) : null,
           embeddingModel: embeddingModel,
           threshold: userThreshold,
           workletUrl: chrome.runtime.getURL('hearly-processor.js'),
@@ -526,28 +523,27 @@ export function injectHearlyIndicator(): void {
 
   container.addEventListener('click', () => {
     chrome.storage.local.get('hearly_filter', (result: EnrollmentStorageResult) => {
-      const active = result.hearly_filter?.isActive === true;
-      if (!active) {
-        chrome.storage.local.set({ hearly_filter: { isActive: true } }, () => {
-          chrome.runtime.sendMessage({ type: 'HEARLY_TOGGLE' });
-          window.postMessage({
-            source: 'hearly-content',
-            type: 'FILTER_STATE_CHANGED',
-            active: true
-          }, window.location.origin);
-          updateState(true);
-        });
-      }
+      const active = result.hearly_filter?.isActive !== false;
+      const nextActive = !active;
+      chrome.storage.local.set({ hearly_filter: { isActive: nextActive } }, () => {
+        chrome.runtime.sendMessage({ type: 'HEARLY_TOGGLE' });
+        window.postMessage({
+          source: 'hearly-content',
+          type: 'FILTER_STATE_CHANGED',
+          active: nextActive,
+        }, window.location.origin);
+        updateState(nextActive);
+      });
     });
   });
 
   chrome.storage.local.get('hearly_filter', (result: EnrollmentStorageResult) => {
-    updateState(result.hearly_filter?.isActive === true);
+    updateState(result.hearly_filter?.isActive !== false);
   });
 
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.hearly_filter) {
-      updateState((changes.hearly_filter.newValue as { isActive?: boolean } | undefined)?.isActive === true);
+      updateState((changes.hearly_filter.newValue as { isActive?: boolean } | undefined)?.isActive !== false);
     }
   });
 

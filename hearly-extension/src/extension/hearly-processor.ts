@@ -255,7 +255,7 @@ class HearyVoiceProcessor extends AudioWorkletProcessor {
     }
 
     // 4. Determine target gain (1.0 for enrolled speaker, 0.0 for non-enrolled background voices)
-    const isRecentlyMatched = (currentTime - this.lastMatchTime) < 0.15;
+    const isRecentlyMatched = (currentTime - this.lastMatchTime) < 0.85;
     const isMatchedNow = isRecentlyMatched && this.matchState;
 
     // 5. Zero-latency look-ahead pre-buffer & instant gain activation/deactivation

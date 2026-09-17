@@ -326,26 +326,31 @@ export function toLogMel(samples: Float32Array): Float32Array {
 }
 
 async function embedWithOnnx(blob: Blob): Promise<Float32Array | null> {
-  const session = await loadSpeakerSession();
-  if (!session) return null;
+  try {
+    const session = await loadSpeakerSession();
+    if (!session) return null;
 
-  const ort = await loadOrt();
-  const { samples, sampleRate } = await decodeAudioBlob(blob);
-  const modelSamples = fitLength(
-    resampleLinear(samples, sampleRate, TARGET_SAMPLE_RATE),
-    MODEL_SECONDS,
-    TARGET_SAMPLE_RATE,
-  );
-  const logMel = toLogMel(modelSamples);
-  const frameCount = logMel.length / N_MELS;
-  const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
-  const inputName = session.inputNames[0] ?? 'features';
-  const outputName = session.outputNames[0] ?? 'embedding';
-  const output = await session.run({ [inputName]: input });
-  const tensor = output[outputName] ?? Object.values(output)[0];
-  if (!tensor?.data) return null;
+    const ort = await loadOrt();
+    const { samples, sampleRate } = await decodeAudioBlob(blob);
+    const modelSamples = fitLength(
+      resampleLinear(samples, sampleRate, TARGET_SAMPLE_RATE),
+      MODEL_SECONDS,
+      TARGET_SAMPLE_RATE,
+    );
+    const logMel = toLogMel(modelSamples);
+    const frameCount = logMel.length / N_MELS;
+    const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
+    const inputName = session.inputNames[0] ?? 'features';
+    const outputName = session.outputNames[0] ?? 'embedding';
+    const output = await session.run({ [inputName]: input });
+    const tensor = output[outputName] ?? Object.values(output)[0];
+    if (!tensor?.data) return null;
 
-  return l2Normalize(new Float32Array(tensor.data as Float32Array));
+    return l2Normalize(new Float32Array(tensor.data as Float32Array));
+  } catch (error) {
+    logger.warn('[Hearly] ONNX embedding inference failed, falling back to fingerprint:', error);
+    return null;
+  }
 }
 
 /**
@@ -394,29 +399,34 @@ export async function embedPcmWindowWithOnnx(
   samples: Float32Array,
   sampleRate: number,
 ): Promise<SpeakerEmbeddingResult> {
-  const session = await loadSpeakerSession();
-  if (!session) return embedPcmWindow(samples, sampleRate);
+  try {
+    const session = await loadSpeakerSession();
+    if (!session) return embedPcmWindow(samples, sampleRate);
 
-  const ort = await loadOrt();
-  const modelSamples = fitLength(
-    resampleLinear(samples, sampleRate, TARGET_SAMPLE_RATE),
-    MODEL_SECONDS,
-    TARGET_SAMPLE_RATE,
-  );
-  const logMel = toLogMel(modelSamples);
-  const frameCount = logMel.length / N_MELS;
-  const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
-  const inputName = session.inputNames[0] ?? 'features';
-  const outputName = session.outputNames[0] ?? 'embedding';
-  const output = await session.run({ [inputName]: input });
-  const tensor = output[outputName] ?? Object.values(output)[0];
+    const ort = await loadOrt();
+    const modelSamples = fitLength(
+      resampleLinear(samples, sampleRate, TARGET_SAMPLE_RATE),
+      MODEL_SECONDS,
+      TARGET_SAMPLE_RATE,
+    );
+    const logMel = toLogMel(modelSamples);
+    const frameCount = logMel.length / N_MELS;
+    const input = new ort.Tensor('float32', logMel, [1, frameCount, N_MELS]);
+    const inputName = session.inputNames[0] ?? 'features';
+    const outputName = session.outputNames[0] ?? 'embedding';
+    const output = await session.run({ [inputName]: input });
+    const tensor = output[outputName] ?? Object.values(output)[0];
 
-  if (!tensor?.data) return embedPcmWindow(samples, sampleRate);
+    if (!tensor?.data) return embedPcmWindow(samples, sampleRate);
 
-  return {
-    embedding: l2Normalize(new Float32Array(tensor.data as Float32Array)),
-    modelStatus: 'onnx-ready',
-  };
+    return {
+      embedding: l2Normalize(new Float32Array(tensor.data as Float32Array)),
+      modelStatus: 'onnx-ready',
+    };
+  } catch (error) {
+    logger.warn('[Hearly] Real-time ONNX embedding failed, falling back to PCM window:', error);
+    return embedPcmWindow(samples, sampleRate);
+  }
 }
 
 export function compareSpeakerEmbeddings(
